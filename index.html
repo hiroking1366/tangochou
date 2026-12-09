@@ -312,6 +312,27 @@
 
   /* ---------- tandai cards ---------- */
   .face.tandai{justify-content:flex-start; padding-top:40px;}
+  /* Back face: the body scrolls inside .face-scroll and the hint sits in a
+     footer below it, so the two never overlap. In word mode the wrapper is
+     display:contents, leaving that layout exactly as before. */
+  .face-scroll{display:contents;}
+  .face.back.tandai{overflow:hidden; padding:0;}
+  .face.back.tandai .face-scroll{
+    display:flex; flex-direction:column; align-items:center;
+    flex:1 1 auto; width:100%; min-height:0;
+    overflow-y:auto; padding:40px 18px 18px;
+  }
+  .face.back.tandai .hint{
+    position:static; flex:none; width:100%;
+    padding:9px 12px 10px; border-top:1px solid var(--line);
+    background:var(--surface);
+  }
+  /* Tandai study only: tighter screen margins and a taller card so more of
+     the explanation fits. Word-mode study keeps the original sizing. */
+  #view-study.study-tandai{padding-left:8px; padding-right:8px;}
+  #view-study.study-tandai .scene{margin-top:2px; margin-bottom:8px;}
+  #view-study.study-tandai .flashcard,
+  #view-study.study-tandai .next-card{height:min(60vh,540px);}
   .card-meta{
     width:100%; text-align:left; font-size:.78rem; font-weight:600;
     color:var(--ink-sub); margin-bottom:12px; line-height:1.5; word-break:break-word;
@@ -402,13 +423,15 @@
         </div>
         <div class="face back" id="back-face">
           <span class="tag" id="back-tag">A</span>
-          <div class="verdict hidden" id="back-verdict"></div>
-          <div class="word" id="back-word"></div>
-          <div class="answer-big hidden" id="back-answer"></div>
-          <div class="expl hidden" id="back-expl"></div>
-          <div class="textref-block hidden" id="back-textref-block">
-            <div class="textref" id="back-textref"></div>
-            <div class="back-note" id="back-note"></div>
+          <div class="face-scroll" id="back-scroll">
+            <div class="verdict hidden" id="back-verdict"></div>
+            <div class="word" id="back-word"></div>
+            <div class="answer-big hidden" id="back-answer"></div>
+            <div class="expl hidden" id="back-expl"></div>
+            <div class="textref-block hidden" id="back-textref-block">
+              <div class="textref" id="back-textref"></div>
+              <div class="back-note" id="back-note"></div>
+            </div>
           </div>
           <div class="hint">タップで問題に戻る</div>
         </div>
@@ -1600,6 +1623,7 @@ function renderCard(keepFlipReset){
   var backWordEl=document.getElementById("back-word");
   document.getElementById("front-face").classList.toggle("tandai", isT);
   document.getElementById("back-face").classList.toggle("tandai", isT);
+  document.getElementById("view-study").classList.toggle("study-tandai", isT);
   document.getElementById("eval-bar").classList.toggle("hidden", isT);
   var verdictEl=document.getElementById("back-verdict");
   verdictEl.className="verdict hidden"; verdictEl.textContent="";
@@ -1683,7 +1707,12 @@ flashcard.addEventListener("keydown", function(e){ if(e.key===" "||e.key==="Ente
   /* iOS WebView: touchmove must be cancelled with passive:false or scroll wins */
   function faceScrollTarget(e){
     var t=e.target;
-    var f=(t && t.closest) ? t.closest(".face") : null;
+    if(!t || !t.closest) return false;
+    /* 短答の裏面は本文ラッパー（.face-scroll）がスクロール主体。
+       英単語モードでは display:contents で箱がないため下の .face 判定に落ちる */
+    var sc=t.closest(".face-scroll");
+    if(sc && sc.scrollHeight > sc.clientHeight + 1) return true;
+    var f=t.closest(".face");
     if(!f) return false;
     return f.scrollHeight > f.clientHeight + 1;
   }
