@@ -126,6 +126,10 @@
   .next-card .word{font-size:clamp(1.25rem,5.2vw,1.8rem); font-weight:700; line-height:1.5; word-break:break-word; color:#555555;}
   .next-card .word.long{font-size:clamp(1rem,4.2vw,1.25rem); font-weight:600; text-align:left;}
   .next-card.off{opacity:0;}
+  /* While the current card shows its back, or while advancing to the next
+     card, the peek card underneath must not reveal the next word. The
+     blank card still scales up during a swipe; only its text is masked. */
+  .next-card.mask-word .word{visibility:hidden;}
   .swipe-wrap{position:relative; z-index:1; touch-action:none; -ms-touch-action:none; will-change:transform; transition:none; transform-origin:50% 120%;}
   .swipe-wrap.anim{transition:transform .2s cubic-bezier(.25,.9,.3,1), opacity .2s ease;}
   .swipe-wrap.dragging .flashcard{transition:none !important;}
@@ -137,12 +141,27 @@
     cursor:pointer; transform-origin:50% 120%; will-change:transform;
   }
   .flashcard.flipped{transform:rotateY(180deg);}
-  .flashcard.slide-next{animation:slideNext .45s ease;}
-  .flashcard.slide-up{animation:slideUp .45s ease;}
-  @keyframes slideNext{0%{transform:translateX(0); opacity:1;}40%{transform:translateX(-60%); opacity:0;}41%{transform:translateX(60%); opacity:0;}100%{transform:translateX(0); opacity:1;}}
-  @keyframes slideUp{0%{transform:translateY(0); opacity:1;}40%{transform:translateY(-45%); opacity:0;}41%{transform:translateY(45%); opacity:0;}100%{transform:translateY(0); opacity:1;}}
+  /* Advancing is two halves driven from JS: slide the old card out
+     (keeping its back face towards the viewer if it was flipped, so the
+     animation transform never un-flips it), swap the content while it is
+     invisible, then slide the new card's front in. The flip state itself
+     is reset with no transition in renderCard, so the next front is never
+     revealed by a flip-back rotation. */
+  .flashcard.slide-next{animation:slideNext .23s ease forwards;}
+  .flashcard.slide-up{animation:slideUp .23s ease forwards;}
+  .flashcard.flipped.slide-next{animation:slideNextBack .23s ease forwards;}
+  .flashcard.flipped.slide-up{animation:slideUpBack .23s ease forwards;}
+  .flashcard.slide-in-next{animation:slideInNext .23s ease;}
+  .flashcard.slide-in-up{animation:slideInUp .23s ease;}
+  @keyframes slideNext{0%{transform:translateX(0); opacity:1;}100%{transform:translateX(-60%); opacity:0;}}
+  @keyframes slideUp{0%{transform:translateY(0); opacity:1;}100%{transform:translateY(-45%); opacity:0;}}
+  @keyframes slideNextBack{0%{transform:translateX(0) rotateY(180deg); opacity:1;}100%{transform:translateX(-60%) rotateY(180deg); opacity:0;}}
+  @keyframes slideUpBack{0%{transform:translateY(0) rotateY(180deg); opacity:1;}100%{transform:translateY(-45%) rotateY(180deg); opacity:0;}}
+  @keyframes slideInNext{0%{transform:translateX(60%); opacity:0;}100%{transform:translateX(0); opacity:1;}}
+  @keyframes slideInUp{0%{transform:translateY(45%); opacity:0;}100%{transform:translateY(0); opacity:1;}}
   @media (prefers-reduced-motion: reduce){
-    .flashcard{transition:none;} .flashcard.slide-next,.flashcard.slide-up{animation:none;}
+    .flashcard{transition:none;}
+    .flashcard.slide-next,.flashcard.slide-up,.flashcard.slide-in-next,.flashcard.slide-in-up{animation:none;}
     .swipe-wrap.anim{transition:none;}
   }
   .face{
@@ -1494,6 +1513,24 @@ function paintNextCard(dx){
   nc.style.transform="scale("+sc+") translateY("+ty+"px)";
   nc.style.opacity=String(op);
 }
+/* The peek card's word stays masked while the current card shows its
+   back and while advancing; it is only readable behind an idle front
+   card (e.g. scaling up during a swipe from the front). */
+var slideInPending=null, slideInTimer=null, nextWordRevealTimer=null;
+function maskNextWord(){
+  if(nextWordRevealTimer){ clearTimeout(nextWordRevealTimer); nextWordRevealTimer=null; }
+  document.getElementById("next-card").classList.add("mask-word");
+}
+function syncNextWordMask(){
+  document.getElementById("next-card").classList.toggle("mask-word", flipped || animating);
+}
+function scheduleNextWordReveal(ms){
+  if(nextWordRevealTimer) clearTimeout(nextWordRevealTimer);
+  nextWordRevealTimer=setTimeout(function(){
+    nextWordRevealTimer=null;
+    syncNextWordMask();
+  }, ms);
+}
 function renderNextCard(){
   var nc=document.getElementById("next-card");
   var nw=document.getElementById("next-word");
@@ -1597,12 +1634,35 @@ function renderCard(keepFlipReset){
   var s=session.settings;
   var deck=findDeck(session.deckId);
   var isT = !!(deck && deck.kind==="tandai");
-  flipped=false; animating=false;
+  /* Advancing via button / tandai-next leaves a slide-in pending: the new
+     front slides in and input stays locked until it lands. A swipe advance
+     has no slide-in (the peek card already scaled up), and a fresh session
+     never slides in. */
+  var slideInClass = keepFlipReset ? slideInPending : null;
+  slideInPending=null;
+  if(slideInTimer){ clearTimeout(slideInTimer); slideInTimer=null; }
+  flipped=false; animating=!!slideInClass;
   pendingSwipeDx=0; pendingSwipeRate=-1;
   var wrap0=document.getElementById("swipe-wrap");
   wrap0.classList.remove("anim","dragging"); wrap0.style.transform=""; wrap0.style.opacity=""; wrap0.style.transition="";
   var fc=document.getElementById("flashcard");
-  fc.classList.remove("flipped","slide-next","slide-up");
+  /* Reset the flip instantly, with the transition suppressed: otherwise
+     removing .flipped animates rotateY(180deg)->0 and the next card's
+     front is revealed rotating into view. */
+  fc.style.transition="none";
+  fc.classList.remove("flipped","slide-next","slide-up","slide-in-next","slide-in-up");
+  void fc.offsetWidth;
+  fc.style.transition="";
+  if(slideInClass){
+    fc.classList.add(slideInClass);
+    maskNextWord();
+    slideInTimer=setTimeout(function(){
+      slideInTimer=null;
+      fc.classList.remove("slide-in-next","slide-in-up");
+      animating=false;
+      syncNextWordMask();
+    }, 260);
+  }
   var st0=document.getElementById("stamp");
   st0.className="stamp"; st0.style.opacity=""; st0.style.transform="";
   renderNextCard();
@@ -1676,6 +1736,9 @@ function renderCard(keepFlipReset){
   document.getElementById("ind-a").classList.remove("on");
   var btns=document.querySelectorAll(".eval-btn,.eval-btn3");
   for(var i=0;i<btns.length;i++) btns[i].disabled=false;
+  /* Idle front card: the peek word may show. During a slide-in it stays
+     masked until the slide-in timer above reveals it. */
+  if(!slideInClass) syncNextWordMask();
 }
 var flashcard=document.getElementById("flashcard");
 function flip(){
@@ -1683,6 +1746,9 @@ function flip(){
   if(animating || !session) return;
   flipped=!flipped;
   flashcard.classList.toggle("flipped", flipped);
+  /* Mask the next word the moment the card turns to its back; reveal it
+     only once the flip back to the front has finished (.55s transition). */
+  if(flipped) maskNextWord(); else scheduleNextWordReveal(560);
   document.getElementById("ind-q").classList.toggle("on", !flipped);
   document.getElementById("ind-a").classList.toggle("on", flipped);
   /* 短答：タップでめくっただけでは記録しない。裏面では自己申告バーに切り替わる */
@@ -1845,6 +1911,7 @@ function tandaiShowBack(verdict){
   /* verdict: true=正解 / false=不正解 / null=表示なし（自己申告） */
   flipped=true;
   flashcard.classList.add("flipped");
+  maskNextWord();
   document.getElementById("ind-q").classList.remove("on");
   document.getElementById("ind-a").classList.add("on");
   var v=document.getElementById("back-verdict");
@@ -1882,6 +1949,8 @@ document.getElementById("tandai-next").addEventListener("click", function(){
 });
 function advanceTandai(){
   animating=true;
+  maskNextWord();
+  slideInPending="slide-in-next";
   var fc=document.getElementById("flashcard");
   fc.classList.add("slide-next");
   setTimeout(function(){
@@ -1899,15 +1968,16 @@ function advanceTandai(){
           session.phase=2;
           session.queue=session.queue.concat(weak);
           toast("苦手リピート：×の "+weak.length+"枚をもう一巡");
-          renderCard(true); animating=false;
+          renderCard(true); /* renderCard owns animating during the slide-in */
           return;
         }
       }
       animating=false;
+      slideInPending=null;
       finishSession();
       return;
     }
-    renderCard(true); animating=false;
+    renderCard(true); /* renderCard owns animating during the slide-in */
   }, 230);
 }
 function finishCard(rate, withStamp){
@@ -1931,16 +2001,18 @@ function finishCard(rate, withStamp){
           session.phase=2;
           session.queue=session.queue.concat(weak);
           toast("苦手リピート：×・△の "+weak.length+"枚をもう一巡");
-          renderCard(true); animating=false;
+          renderCard(true); /* renderCard owns animating during the slide-in */
           return;
         }
       }
+      slideInPending=null;
       finishSession();
     }
-    else{ renderCard(true); animating=false; }
+    else{ renderCard(true); } /* renderCard owns animating during the slide-in */
   };
   if(withStamp){
     animating=true;
+    maskNextWord(); /* hidden from the stamp / fly-out until the next card lands */
     var btns=document.querySelectorAll(".eval-btn,.eval-btn3");
     for(var i=0;i<btns.length;i++) btns[i].disabled=true;
     var stamp=document.getElementById("stamp");
@@ -1966,6 +2038,7 @@ function finishCard(rate, withStamp){
     }else{
       var fc=document.getElementById("flashcard");
       setTimeout(function(){
+        slideInPending = (rate===0) ? "slide-in-up" : "slide-in-next";
         fc.classList.add(rate===0 ? "slide-up" : "slide-next");
         setTimeout(advance, 230);
       }, 480);
